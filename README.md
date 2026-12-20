@@ -6,6 +6,8 @@ Every hostel trip, flat-share and group dinner ends the same way: one person pai
 
 SplitSettle fixes that. Create a group, add expenses as they happen, and it continuously shows each person's balance plus a **simplified settle-up list** — so a group of 6 friends settles in at most 5 payments instead of up to 15.
 
+▶️ **Live demo:** [devojeet12422.github.io/splitsettle.html](https://devojeet12422.github.io/splitsettle.html) — try adding an expense and watch the settle-up list update.
+
 Built by [Devojeet Dey](https://github.com/devojeet12422) · [Portfolio](https://devojeet12422.github.io/)
 
 ---

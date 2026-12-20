@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SplitSettle — Smart Group Expense Splitter</title>
+<style>
+  :root{--bg:#0b1020;--panel:#141b31;--panel2:#1a2340;--text:#edf2ff;--muted:#a9b5ce;--accent:#63e6be;--accent2:#7c9cff;--line:rgba(255,255,255,.12);--danger:#ff8787}
+  *{box-sizing:border-box} body{margin:0;background:radial-gradient(circle at 85% 0%,#173a34 0,transparent 34%),var(--bg);color:var(--text);font:16px/1.6 Inter,Segoe UI,Arial,sans-serif}
+  .wrap{width:min(980px,92%);margin:auto;padding:34px 0 60px}
+  h1{font-size:clamp(34px,6vw,54px);margin:0} h1 span{color:var(--accent)}
+  .lead{color:var(--muted);max-width:680px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:26px}
+  @media(max-width:760px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:22px}
+  .card h2{margin:0 0 14px;font-size:20px}
+  label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
+  input,select{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font-size:15px}
+  button{margin-top:16px;padding:11px 18px;border:0;border-radius:10px;background:var(--accent);color:#06231a;font-weight:750;cursor:pointer}
+  button.secondary{background:transparent;color:var(--text);border:1px solid var(--line)}
+  button.small{margin:0;padding:5px 10px;font-size:13px;background:transparent;color:var(--danger);border:1px solid var(--line)}
+  .row{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+  .row:last-child{border-bottom:0} .muted{color:var(--muted);font-size:14px}
+  .pos{color:var(--accent);font-weight:700} .neg{color:var(--danger);font-weight:700}
+  .checks{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+  .checks label{margin:0;display:flex;gap:6px;align-items:center;background:var(--panel2);border:1px solid var(--line);padding:7px 11px;border-radius:30px;color:var(--text);cursor:pointer}
+  .checks input{width:auto}
+  #status{margin-top:16px;color:var(--accent)} #status.error{color:var(--danger)}
+  .big{font-size:28px;font-weight:850;color:var(--accent)}
+  a{color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Split<span>Settle</span></h1>
+  <p class="lead">Hostel trips, flat expenses, group dinners — add who paid, and SplitSettle works out who owes whom, then simplifies it into the <strong>fewest possible payments</strong>. No more messy mental maths or awkward reminders.</p>
+
+  <div class="grid">
+    <section class="card">
+      <h2>1. Create a group</h2>
+      <label>Group name</label>
+      <input id="groupName" placeholder="Goa trip 🏖️">
+      <label>Members (comma separated)</label>
+      <input id="groupMembers" placeholder="Devojeet, Aarav, Priya, Rohan">
+      <button onclick="createGroup()">Create group</button>
+      <button class="secondary" onclick="loadDemo()">Try a demo group</button>
+      <div id="status"></div>
+      <label>Your groups</label>
+      <select id="groupSelect" onchange="selectGroup()"></select>
+    </section>
+
+    <section class="card">
+      <h2>2. Add an expense</h2>
+      <label>What was it for?</label>
+      <input id="expDesc" placeholder="Dinner at the dhaba">
+      <label>Amount (₹)</label>
+      <input id="expAmount" type="number" min="0.01" step="0.01" placeholder="1200">
+      <label>Category</label>
+      <select id="expCategory">
+        <option>Food</option><option>Travel</option><option>Stay</option>
+        <option>Groceries</option><option>Fun</option><option>General</option>
+      </select>
+      <label>Who paid?</label>
+      <select id="expPayer"></select>
+      <label>Split between</label>
+      <div class="checks" id="expParticipants"></div>
+      <button onclick="addExpense()">Add expense</button>
+    </section>
+  </div>
+
+  <div class="grid">
+    <section class="card">
+      <h2>💸 Settle up</h2>
+      <div class="muted">Total spent</div>
+      <div class="big" id="totalSpent">₹0</div>
+      <div id="settlements" style="margin-top:12px"></div>
+      <h2 style="margin-top:24px">Balances</h2>
+      <div id="balances"></div>
+      <p><a id="exportLink" href="#" download>⬇ Export expenses as CSV</a></p>
+    </section>
+
+    <section class="card">
+      <h2>🧾 Expenses</h2>
+      <div id="expenses"><p class="muted">Create or select a group to get started.</p></div>
+    </section>
+  </div>
+</div>
+
+<script>
+let current = null;
+const $ = id => document.getElementById(id);
+const rupees = paise => "₹" + (paise / 100).toLocaleString("en-IN", {minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2});
+
+function setStatus(message, isError = false) {
+  $("status").textContent = message;
+  $("status").className = isError ? "error" : "";
+}
+
+async function api(path, options = {}) {
+  const response = await fetch(path, {headers: {"Content-Type": "application/json"}, ...options});
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.detail || "Something went wrong");
+  return data;
+}
+
+async function refreshGroups(selectedId) {
+  const groups = await api("/api/groups");
+  $("groupSelect").innerHTML = groups.map(g =>
+    `<option value="${g.id}">${g.name} (${g.member_count} members)</option>`).join("");
+  if (selectedId) $("groupSelect").value = selectedId;
+  if (groups.length && !current) await selectGroup();
+}
+
+async function createGroup() {
+  try {
+    const members = $("groupMembers").value.split(",").map(s => s.trim()).filter(Boolean);
+    current = await api("/api/groups", {method: "POST", body: JSON.stringify({name: $("groupName").value, members})});
+    setStatus(`Group "${current.name}" created 🎉`);
+    await refreshGroups(current.id);
+    render();
+  } catch (e) { setStatus(e.message, true); }
+}
+
+async function loadDemo() {
+  try {
+    current = await api("/api/groups", {method: "POST", body: JSON.stringify({
+      name: "Goa trip 🏖️", members: ["Devojeet", "Aarav", "Priya", "Rohan"]})});
+    const [devojeet, aarav, priya, rohan] = current.members.map(m => m.id);
+    const demo = [
+      {payer_id: devojeet, amount_paise: 480000, description: "Hotel (2 nights)", category: "Stay", participant_ids: [devojeet, aarav, priya, rohan]},
+      {payer_id: aarav, amount_paise: 160000, description: "Scooter rental + petrol", category: "Travel", participant_ids: [devojeet, aarav, priya, rohan]},
+      {payer_id: priya, amount_paise: 90000, description: "Beach shack dinner", category: "Food", participant_ids: [devojeet, priya, rohan]},
+    ];
+    for (const expense of demo) {
+      current = await api(`/api/groups/${current.id}/expenses`, {method: "POST", body: JSON.stringify(expense)});
+    }
+    setStatus("Demo group loaded — see how few payments settle it 👇");
+    await refreshGroups(current.id);
+    render();
+  } catch (e) { setStatus(e.message, true); }
+}
+
+async function selectGroup() {
+  const id = $("groupSelect").value;
+  if (!id) return;
+  current = await api(`/api/groups/${id}`);
+  render();
+}
+
+async function addExpense() {
+  if (!current) return setStatus("Create a group first", true);
+  const participant_ids = [...document.querySelectorAll("#expParticipants input:checked")].map(el => Number(el.value));
+  try {
+    current = await api(`/api/groups/${current.id}/expenses`, {method: "POST", body: JSON.stringify({
+      payer_id: Number($("expPayer").value),
+      amount_paise: Math.round(Number($("expAmount").value) * 100),
+      description: $("expDesc").value,
+      category: $("expCategory").value,
+      participant_ids,
+    })});
+    $("expDesc").value = ""; $("expAmount").value = "";
+    setStatus("Expense added ✅");
+    render();
+  } catch (e) { setStatus(e.message, true); }
+}
+
+async function deleteExpense(id) {
+  current = await api(`/api/expenses/${id}`, {method: "DELETE"});
+  render();
+}
+
+function render() {
+  if (!current) return;
+  const names = Object.fromEntries(current.members.map(m => [m.id, m.name]));
+  $("expPayer").innerHTML = current.members.map(m => `<option value="${m.id}">${m.name}</option>`).join("");
+  $("expParticipants").innerHTML = current.members.map(m =>
+    `<label><input type="checkbox" value="${m.id}" checked>${m.name}</label>`).join("");
+  $("totalSpent").textContent = rupees(current.total_spent_paise);
+  $("exportLink").href = `/api/groups/${current.id}/export.csv`;
+
+  $("settlements").innerHTML = current.settlements.length
+    ? current.settlements.map(s =>
+        `<div class="row"><span><strong>${s.from_name}</strong> pays <strong>${s.to_name}</strong></span><span class="pos">${rupees(s.amount_paise)}</span></div>`).join("")
+    : `<p class="muted">Everyone is settled up 🎉</p>`;
+
+  $("balances").innerHTML = current.members.map(m => {
+    const balance = current.balances_paise[m.id];
+    const label = balance > 0 ? `gets back ${rupees(balance)}` : balance < 0 ? `owes ${rupees(-balance)}` : "settled";
+    const cls = balance > 0 ? "pos" : balance < 0 ? "neg" : "muted";
+    return `<div class="row"><span>${m.name}</span><span class="${cls}">${label}</span></div>`;
+  }).join("");
+
+  $("expenses").innerHTML = current.expenses.length
+    ? current.expenses.map(e =>
+        `<div class="row"><span>${e.description}<br><span class="muted">${names[e.payer_id]} paid · ${e.category} · split between ${Object.keys(e.shares).map(id => names[id]).join(", ")}</span></span>
+         <span>${rupees(e.amount_paise)} <button class="small" onclick="deleteExpense(${e.id})">✕</button></span></div>`).join("")
+    : `<p class="muted">No expenses yet. Add the first one above.</p>`;
+}
+
+refreshGroups().catch(e => setStatus(e.message, true));
+</script>
+</body>
+</html>
